@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.2",
   "minimumRequired": "1.0.0",
-  "changelog": "Balise de mesure neutre : clé opaque et attributs data-kvo, aucun nom de service dans la page, attributs d'exclusion des extensions de cache posés en dur, repli vers https://fullmetrix.com/assets/js/s.js. Le fichier est servi depuis public/media/kvo/ (réglage tracker_local_directory respecté), l'ancien dossier reste jusqu'à fullmetrix:tracker:refresh --remove. Point cookie POST /kvo/k (l'ancien /_fm/keep répond encore) qui lit _kvo_v puis fm_vid et repose les deux noms quand les deux sont présents, en-têtes X-Kvo-K et X-Fm-Keeper. Page de remerciement exposée par data-kvo-order, panier par data-kvo-c. Case de consentement marketing et événements panier serveur retirés, identify gardé. Après la mise à jour, lancez bin/console cache:clear."
+  "changelog": "Montants des commandes complétés : date de paiement (paiement terminé, gardée après un remboursement), remises portées par les unités (promotions de commande réparties), taxe des lignes sous total_tax, identifiant de livraison sous method_id, port et taxe du port comptés une seule fois par commande. Remboursements partiels lus dans sylius/refund-plugin quand il est installé (montant, lignes et port remboursés), sinon montant des paiements remboursés ; un nouvel avoir fait revenir la commande dans la synchro suivante. Aucun travail ajouté pendant la requête du client. Après la mise à jour, lancez bin/console cache:clear."
 }

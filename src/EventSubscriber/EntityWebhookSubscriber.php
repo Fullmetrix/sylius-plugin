@@ -43,6 +43,15 @@ final class EntityWebhookSubscriber
 
     private function enqueue(object $entity): void
     {
+        if ($entity instanceof \Sylius\RefundPlugin\Entity\RefundInterface) {
+            $order = method_exists($entity, 'getOrder') ? $entity->getOrder() : null;
+            if ($order instanceof OrderInterface && null !== $order->getId()) {
+                $this->queue->enqueue(WebhookQueue::TYPE_REFUND, $order->getId());
+            }
+
+            return;
+        }
+
         $id = method_exists($entity, 'getId') ? $entity->getId() : null;
         if (null === $id) {
             return;
@@ -62,5 +71,8 @@ final class EntityWebhookSubscriber
         }
 
         $this->queue->enqueue($type, $id);
+        if ($entity instanceof OrderInterface && \in_array($entity->getPaymentState(), ['refunded', 'partially_refunded'], true)) {
+            $this->queue->enqueue(WebhookQueue::TYPE_REFUND, $id);
+        }
     }
 }

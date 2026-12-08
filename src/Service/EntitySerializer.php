@@ -56,6 +56,21 @@ final class EntitySerializer
         'id', 'quantity', 'unitPrice', 'total', 'subtotal', 'productName', 'variantName',
     ];
 
+    private const PROMOTION_ADJUSTMENT_TYPES = [
+        AdjustmentInterface::ORDER_PROMOTION_ADJUSTMENT,
+        AdjustmentInterface::ORDER_ITEM_PROMOTION_ADJUSTMENT,
+        AdjustmentInterface::ORDER_UNIT_PROMOTION_ADJUSTMENT,
+    ];
+
+    private const PAID_PAYMENT_STATES = [PaymentInterface::STATE_COMPLETED, PaymentInterface::STATE_REFUNDED];
+    private const REFUND_PLUGIN_REFUND = 'Sylius\\RefundPlugin\\Entity\\RefundInterface';
+
+    private const REFUND_PLUGIN_REFUND_CLASS = 'Sylius\\RefundPlugin\\Entity\\Refund';
+
+    private const REFUND_TYPE_UNIT = 'order_item_unit';
+
+    private const REFUND_TYPE_SHIPMENT = 'shipment';
+
     private const ADDRESS_MAPPED_FIELDS = [
         'id', 'firstName', 'lastName', 'company', 'street', 'city',
         'postcode', 'countryCode', 'provinceCode', 'provinceName', 'phoneNumber',
@@ -86,7 +101,7 @@ final class EntitySerializer
             'total_tax' => $this->money($order->getTaxTotal()),
             'date_created' => $this->iso($order->getCreatedAt()),
             'date_modified' => $this->iso($order->getUpdatedAt()),
-            'date_paid' => null,
+            'date_paid' => $this->datePaid($order),
             'date_completed' => 'fulfilled' === $order->getShippingState() ? $this->iso($order->getUpdatedAt()) : null,
             'customer_id' => $order->getCustomer()?->getId(),
             'customer_email' => $this->orderEmail($order),
@@ -353,7 +368,7 @@ final class EntitySerializer
 
     public function serializeRefund(OrderInterface $order): array
     {
-        return [
+        $payload = [
             'id' => $order->getId(),
             'order_id' => $order->getId(),
             'order_number' => $order->getNumber(),
@@ -362,6 +377,160 @@ final class EntitySerializer
             'reason' => null,
             'date_created' => $this->iso($order->getUpdatedAt()),
         ];
+
+        $refunds = $this->pluginRefunds($order);
+        if (null === $refunds) {
+            if ('partially_refunded' === $order->getPaymentState()) {
+                $payload['amount'] = $this->money($this->refundedPaymentsTotal($order));
+            }
+
+            return $payload;
+        }
+
+        return array_merge($payload, $this->partialRefund($order, $refunds));
+    }
+
+    /**
+     * Remboursements de sylius/refund-plugin, lus seulement quand le plugin est
+     * installe : un montant par unite ou par envoi rembourse.
+     *
+     * @return list<object>|null
+     */
+    private function pluginRefunds(OrderInterface $order): ?array
+    {
+        if (!interface_exists(self::REFUND_PLUGIN_REFUND) && !class_exists(self::REFUND_PLUGIN_REFUND_CLASS)) {
+            return null;
+        }
+
+        try {
+            $metadata = null;
+            foreach ([self::REFUND_PLUGIN_REFUND, self::REFUND_PLUGIN_REFUND_CLASS] as $candidate) {
+                try {
+                    $metadata = $this->em->getClassMetadata($candidate);
+
+                    break;
+                } catch (\Throwable) {
+                    continue;
+                }
+            }
+            if (null === $metadata) {
+                return null;
+            }
+
+            $criteria = match (true) {
+                $metadata->hasAssociation('order') => ['order' => $order],
+                $metadata->hasField('orderNumber') => ['orderNumber' => $order->getNumber()],
+                default => null,
+            };
+            if (null === $criteria) {
+                return null;
+            }
+
+            $rows = array_values(array_filter(
+                $this->em->getRepository($metadata->getName())->findBy($criteria),
+                static fn ($row): bool => \is_object($row) && method_exists($row, 'getAmount'),
+            ));
+
+            return [] === $rows ? null : $rows;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param list<object> $refunds
+     *
+     * @return array<string, mixed>
+     */
+    private function partialRefund(OrderInterface $order, array $refunds): array
+    {
+        $amount = 0;
+        $shipping = 0;
+        $byUnit = [];
+        foreach ($refunds as $refund) {
+            $value = (int) $refund->getAmount();
+            $amount += $value;
+            $type = method_exists($refund, 'getType') ? $refund->getType() : null;
+            $typeValue = \is_object($type) && method_exists($type, 'getValue') ? (string) $type->getValue() : (string) $type;
+            $refundedId = method_exists($refund, 'getRefundedUnitId') ? (int) $refund->getRefundedUnitId() : 0;
+            if (self::REFUND_TYPE_SHIPMENT === $typeValue) {
+                $shipping += $value;
+            } elseif (self::REFUND_TYPE_UNIT === $typeValue && $refundedId > 0) {
+                $byUnit[$refundedId] = ($byUnit[$refundedId] ?? 0) + $value;
+            }
+        }
+
+        $lines = [];
+        foreach ($order->getItems() as $item) {
+            $quantity = 0;
+            $refunded = 0;
+            foreach ($item->getUnits() as $unit) {
+                $unitId = (int) $unit->getId();
+                if (isset($byUnit[$unitId])) {
+                    ++$quantity;
+                    $refunded += $byUnit[$unitId];
+                }
+            }
+            if (0 === $quantity) {
+                continue;
+            }
+            $tax = $this->proportionalTax($item->getTaxTotal(), $item->getTotal(), $refunded);
+            $variant = $item->getVariant();
+            $lines[] = [
+                'id' => $item->getId(),
+                'product_id' => $variant?->getProduct()?->getId(),
+                'variation_id' => null !== $variant ? $this->variantExternalId($variant) : null,
+                'sku' => $variant?->getCode(),
+                'name' => (string) $item->getProductName(),
+                'quantity' => $quantity,
+                'total' => $this->money($refunded - $tax),
+                'total_tax' => $this->money($tax),
+            ];
+        }
+
+        $shippingTax = $this->proportionalTax($this->orderShippingTax($order), $order->getShippingTotal(), $shipping);
+
+        return [
+            'amount' => $this->money($amount),
+            'shipping_lines' => 0 === $shipping ? [] : [[
+                'id' => 'shipping',
+                'total' => $this->money($shipping - $shippingTax),
+                'total_tax' => $this->money($shippingTax),
+            ]],
+            'line_items' => $lines,
+            'replace_line_items' => true,
+        ];
+    }
+
+    private function refundedPaymentsTotal(OrderInterface $order): int
+    {
+        $total = 0;
+        foreach ($order->getPayments() as $payment) {
+            if ($payment instanceof PaymentInterface && PaymentInterface::STATE_REFUNDED === $payment->getState()) {
+                $total += (int) $payment->getAmount();
+            }
+        }
+
+        return $total;
+    }
+
+    private function proportionalTax(int $tax, int $total, int $refunded): int
+    {
+        if (0 === $total || 0 === $tax) {
+            return 0;
+        }
+
+        return (int) round($tax * $refunded / $total);
+    }
+
+    private function orderShippingTax(OrderInterface $order): int
+    {
+        $tax = 0;
+        foreach ($this->shippingLines($order) as $line) {
+            $tax += (int) round((float) $line['total_tax'] * 100);
+        }
+
+        return $tax;
     }
 
     private function address(?AddressInterface $address, ?string $email = null): ?array
@@ -402,6 +571,7 @@ final class EntitySerializer
                 'price' => $this->money($item->getUnitPrice()),
                 'total' => $this->money($item->getTotal()),
                 'subtotal' => $this->money($item->getSubtotal()),
+                'total_tax' => $this->money($item->getTaxTotal()),
                 'tax' => $this->money($item->getTaxTotal()),
                 'discount' => $this->money($this->itemDiscountTotal($item)),
                 'meta_data' => array_merge(
@@ -416,18 +586,71 @@ final class EntitySerializer
 
     private function shippingLines(OrderInterface $order): array
     {
-        $lines = [];
+        $shipments = [];
         foreach ($order->getShipments() as $shipment) {
+            $shipments[] = $shipment;
+        }
+        if ([] === $shipments) {
+            return [];
+        }
+
+        $totals = [];
+        $taxes = [];
+        foreach ($shipments as $index => $shipment) {
+            $totals[$index] = method_exists($shipment, 'getAdjustmentsTotal') ? (int) $shipment->getAdjustmentsTotal() : 0;
+            $taxes[$index] = method_exists($shipment, 'getAdjustments') ? $this->taxAmount($shipment->getAdjustments(AdjustmentInterface::TAX_ADJUSTMENT)) : 0;
+        }
+        if (array_sum($totals) !== (int) $order->getShippingTotal()) {
+            $totals = array_fill(0, \count($shipments), 0);
+            $totals[0] = (int) $order->getShippingTotal();
+        }
+        if (0 === array_sum($taxes)) {
+            $taxes = array_fill(0, \count($shipments), 0);
+            $taxes[0] = $this->taxAmount($order->getAdjustments(AdjustmentInterface::TAX_ADJUSTMENT));
+        }
+
+        $lines = [];
+        foreach ($shipments as $index => $shipment) {
             $lines[] = [
                 'id' => $shipment->getId(),
                 'method_title' => $shipment->getMethod()?->getName(),
+                'method_id' => $shipment->getMethod()?->getCode(),
                 'method_code' => $shipment->getMethod()?->getCode(),
-                'total' => $this->money($order->getShippingTotal()),
+                'total' => $this->money($totals[$index]),
+                'total_tax' => $this->money($taxes[$index]),
                 'tracking_number' => $shipment->getTracking(),
             ];
         }
 
         return $lines;
+    }
+
+    private function taxAmount(iterable $adjustments): int
+    {
+        $total = 0;
+        foreach ($adjustments as $adjustment) {
+            if ($adjustment instanceof AdjustmentInterface && AdjustmentInterface::TAX_ADJUSTMENT === $adjustment->getType()) {
+                $total += $adjustment->getAmount();
+            }
+        }
+
+        return $total;
+    }
+
+    private function datePaid(OrderInterface $order): ?string
+    {
+        $paidAt = null;
+        foreach ($order->getPayments() as $payment) {
+            if (!$payment instanceof PaymentInterface || !\in_array($payment->getState(), self::PAID_PAYMENT_STATES, true)) {
+                continue;
+            }
+            $date = $payment->getUpdatedAt() ?? $payment->getCreatedAt();
+            if (null !== $date && (null === $paidAt || $date < $paidAt)) {
+                $paidAt = $date;
+            }
+        }
+
+        return $this->iso($paidAt);
     }
 
     private function couponLines(OrderInterface $order): array
@@ -477,37 +700,21 @@ final class EntitySerializer
     private function orderDiscountTotal(OrderInterface $order): int
     {
         $total = 0;
-        foreach ($order->getAdjustments() as $adjustment) {
-            if (!$adjustment instanceof AdjustmentInterface) {
-                continue;
-            }
-            if (AdjustmentInterface::ORDER_PROMOTION_ADJUSTMENT === $adjustment->getType()) {
-                $total += $adjustment->getAmount();
-            }
-        }
-        foreach ($order->getItems() as $item) {
-            $total += $this->itemDiscountTotal($item);
+        foreach (self::PROMOTION_ADJUSTMENT_TYPES as $type) {
+            $total += $order->getAdjustmentsTotalRecursively($type);
         }
 
-        return $total;
+        return -$total;
     }
 
     private function itemDiscountTotal(OrderItemInterface $item): int
     {
         $total = 0;
-        foreach ($item->getAdjustments() as $adjustment) {
-            if (!$adjustment instanceof AdjustmentInterface) {
-                continue;
-            }
-            if (\in_array($adjustment->getType(), [
-                AdjustmentInterface::ORDER_ITEM_PROMOTION_ADJUSTMENT,
-                AdjustmentInterface::ORDER_UNIT_PROMOTION_ADJUSTMENT,
-            ], true)) {
-                $total += $adjustment->getAmount();
-            }
+        foreach (self::PROMOTION_ADJUSTMENT_TYPES as $type) {
+            $total += $item->getAdjustmentsTotalRecursively($type);
         }
 
-        return $total;
+        return -$total;
     }
 
     private function paymentMethod(OrderInterface $order): ?string

@@ -16,6 +16,15 @@ use Sylius\Component\Promotion\Model\PromotionInterface;
 final class EntityPaginator
 {
     private const MAX_PER_PAGE = 500;
+    private const MAX_CREDIT_MEMO_ORDERS = 5000;
+    private const CREDIT_MEMO_INTERFACE = 'Sylius\\RefundPlugin\\Entity\\CreditMemoInterface';
+    private const CREDIT_MEMO_CLASS = 'Sylius\\RefundPlugin\\Entity\\CreditMemo';
+
+    /** @var list<string> */
+    private array $creditMemoClasses = [self::CREDIT_MEMO_INTERFACE, self::CREDIT_MEMO_CLASS];
+
+    /** @var array<string, array{field: string, values: list<int|string>}|null> */
+    private array $creditMemoOrders = [];
 
     public function __construct(private readonly EntityManagerInterface $em)
     {
@@ -142,13 +151,86 @@ final class EntityPaginator
             $qb->andWhere('e.couponBased = :cb')->setParameter('cb', true);
         }
         if ('refunds' === $entity) {
-            $qb->andWhere('e.paymentState = :ps')->setParameter('ps', 'refunded');
+            $qb->andWhere('e.paymentState IN (:ps)')->setParameter('ps', ['refunded', 'partially_refunded']);
         }
         if (null !== $since && $this->hasField($class, 'updatedAt')) {
-            $qb->andWhere($this->hasField($class, 'createdAt')
+            $changed = $this->hasField($class, 'createdAt')
                 ? '(e.updatedAt >= :since OR (e.updatedAt IS NULL AND e.createdAt >= :since))'
-                : 'e.updatedAt >= :since');
+                : 'e.updatedAt >= :since';
+            $memos = 'refunds' === $entity ? $this->creditMemoOrdersSince($this->sinceWallClock($since)) : null;
+            if (null !== $memos && [] !== $memos['values']) {
+                $changed = '(' . $changed . ' OR e.' . $memos['field'] . ' IN (:creditMemoOrders))';
+                $qb->setParameter('creditMemoOrders', $memos['values']);
+            }
+            $qb->andWhere($changed);
             $qb->setParameter('since', $this->sinceWallClock($since));
+        }
+    }
+
+    /**
+     * Commandes ayant recu un avoir de sylius/refund-plugin depuis $since. Un
+     * deuxieme remboursement partiel ne change pas la commande (son updatedAt
+     * reste celui du premier) : sans cette liste, il n'est jamais rattrape si
+     * son envoi immediat s'est perdu. null quand le plugin est absent ou que
+     * sa table n'est pas lisible.
+     *
+     * @return array{field: string, values: list<int|string>}|null
+     */
+    private function creditMemoOrdersSince(\DateTimeImmutable $since): ?array
+    {
+        $key = $since->format('Y-m-d H:i:s');
+        if (\array_key_exists($key, $this->creditMemoOrders)) {
+            return $this->creditMemoOrders[$key];
+        }
+        $this->creditMemoOrders = [$key => null];
+        $candidates = array_values(array_filter(
+            $this->creditMemoClasses,
+            static fn (string $name): bool => interface_exists($name) || class_exists($name),
+        ));
+        if ([] === $candidates) {
+            return null;
+        }
+
+        try {
+            $metadata = null;
+            foreach ($candidates as $candidate) {
+                try {
+                    $metadata = $this->em->getClassMetadata($candidate);
+
+                    break;
+                } catch (\Throwable) {
+                    continue;
+                }
+            }
+            if (null === $metadata || !$metadata->hasField('issuedAt')) {
+                return null;
+            }
+            [$select, $field] = match (true) {
+                $metadata->hasAssociation('order') => ['IDENTITY(cm.order)', 'id'],
+                $metadata->hasField('orderNumber') => ['cm.orderNumber', 'number'],
+                default => [null, null],
+            };
+            if (null === $select) {
+                return null;
+            }
+            $rows = $this->em->createQueryBuilder()
+                ->select($select . ' AS ref')
+                ->from($metadata->getName(), 'cm')
+                ->andWhere('cm.issuedAt >= :since')
+                ->setParameter('since', $since)
+                ->setMaxResults(self::MAX_CREDIT_MEMO_ORDERS)
+                ->getQuery()
+                ->getScalarResult();
+            $values = [];
+            foreach ($rows as $row) {
+                if (null !== $row['ref'] && '' !== $row['ref']) {
+                    $values[] = 'id' === $field ? (int) $row['ref'] : (string) $row['ref'];
+                }
+            }
+
+            return $this->creditMemoOrders[$key] = ['field' => $field, 'values' => array_values(array_unique($values))];
+        } catch (\Throwable) {
+            return null;
         }
     }
 

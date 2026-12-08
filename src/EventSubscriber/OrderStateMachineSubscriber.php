@@ -25,6 +25,7 @@ final class OrderStateMachineSubscriber implements EventSubscriberInterface
             'sylius.order.post_refund' => 'onOrderRefund',
             'sylius.order_payment.post_complete' => 'onOrderEvent',
             'sylius.order_payment.post_refund' => 'onOrderRefund',
+            'sylius.order_payment.post_partially_refund' => 'onOrderRefund',
             'sylius.order_shipping.post_ship' => 'onOrderEvent',
         ];
     }
