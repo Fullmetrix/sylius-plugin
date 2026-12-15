@@ -7,12 +7,7 @@ namespace Fullmetrix\SyliusPlugin\Controller\Api;
 use Fullmetrix\SyliusPlugin\Security\HmacRequestVerifier;
 use Fullmetrix\SyliusPlugin\Service\ConfigStore;
 use Fullmetrix\SyliusPlugin\Service\EntityPaginator;
-use Fullmetrix\SyliusPlugin\Service\EntitySerializer;
-use Sylius\Component\Core\Model\CustomerInterface;
-use Sylius\Component\Core\Model\OrderInterface;
-use Sylius\Component\Core\Model\ProductInterface;
-use Sylius\Component\Core\Model\TaxonInterface;
-use Sylius\Component\Promotion\Model\PromotionInterface;
+use Fullmetrix\SyliusPlugin\Service\StreamExporter;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -20,13 +15,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class StreamController
 {
-    private const ENTITIES = ['orders', 'customers', 'products', 'categories', 'coupons', 'refunds'];
-
     public function __construct(
         private readonly HmacRequestVerifier $verifier,
         private readonly ConfigStore $config,
         private readonly EntityPaginator $paginator,
-        private readonly EntitySerializer $serializer,
+        private readonly StreamExporter $exporter,
         private readonly string $pluginVersion,
     ) {
     }
@@ -53,15 +46,13 @@ final class StreamController
 
             $totalCount = 0;
             $counts = [];
-            foreach (self::ENTITIES as $entity) {
+            foreach (StreamExporter::ENTITIES as $entity) {
                 $count = 0;
                 $lastId = $fromId;
                 try {
-                    foreach ($this->paginator->streamKeyset($entity, 1000, $since, $fromId) as $row) {
-                        $rowId = method_exists($row, 'getId') ? (int) $row->getId() : null;
-                        $cursor = null === $rowId ? null : ('products' === $entity ? $rowId - 1 : $rowId);
-                        foreach ($this->serializeRows($entity, $row) as $payload) {
-                            yield $this->encode(['type' => $this->lineType($entity), '_cursor' => $cursor, 'data' => $payload]);
+                    foreach ($this->exporter->groups($entity, 1000, $since, $fromId) as $rowId => $lines) {
+                        foreach ($lines as $line) {
+                            yield $line;
                             ++$count;
                         }
                         $lastId = $rowId ?? $lastId;
@@ -113,11 +104,9 @@ final class StreamController
             $count = 0;
             $lastId = $fromId;
             try {
-                foreach ($this->paginator->streamKeyset($entity, 1000, $since, $fromId) as $row) {
-                    $rowId = method_exists($row, 'getId') ? (int) $row->getId() : null;
-                    $cursor = null === $rowId ? null : ('products' === $entity ? $rowId - 1 : $rowId);
-                    foreach ($this->serializeRows($entity, $row) as $payload) {
-                        yield $this->encode(['type' => $this->lineType($entity), '_cursor' => $cursor, 'data' => $payload]);
+                foreach ($this->exporter->groups($entity, 1000, $since, $fromId) as $rowId => $lines) {
+                    foreach ($lines as $line) {
+                        yield $line;
                         ++$count;
                     }
                     $lastId = $rowId ?? $lastId;
@@ -183,46 +172,9 @@ final class StreamController
         return $response;
     }
 
-    /** @return array<int, array<string, mixed>> */
-    private function serializeRows(string $entity, object $row): array
-    {
-        return match (true) {
-            ('orders' === $entity) && $row instanceof OrderInterface => [$this->serializer->serializeOrder($row)],
-            ('refunds' === $entity) && $row instanceof OrderInterface => [$this->serializer->serializeRefund($row)],
-            ('customers' === $entity) && $row instanceof CustomerInterface => [$this->serializer->serializeCustomer($row)],
-            ('products' === $entity) && $row instanceof ProductInterface => $this->serializer->serializeProductRows($row),
-            ('categories' === $entity) && $row instanceof TaxonInterface => [$this->serializer->serializeCategory($row)],
-            ('coupons' === $entity) && $row instanceof PromotionInterface => [$this->serializer->serializeCoupon($row)],
-            default => [],
-        };
-    }
-
-    private function lineType(string $entity): string
-    {
-        return match ($entity) {
-            'orders' => 'order',
-            'refunds' => 'refund',
-            'customers' => 'customer',
-            'products' => 'product',
-            'categories' => 'category',
-            'coupons' => 'coupon',
-            default => $entity,
-        };
-    }
-
     private function parseSince(Request $request): ?string
     {
-        $since = $request->query->get('since');
-        if (!\is_string($since) || '' === $since) {
-            return null;
-        }
-
-        $syncType = (string) $request->query->get('sync_type', 'full');
-        if ('incremental' !== $syncType) {
-            return null;
-        }
-
-        return $since;
+        return StreamExporter::since($request->query->get('sync_type', 'full'), $request->query->get('since'));
     }
 
     private function fatal(string $entity, int $lastId, int $sent, \Throwable $e): string
@@ -239,7 +191,7 @@ final class StreamController
 
     private function encode(array $row): string
     {
-        return (json_encode($row, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES) ?: '{}') . "\n";
+        return $this->exporter->encode($row);
     }
 
     private function iso(): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Fullmetrix\SyliusPlugin\Command;
 
+use Fullmetrix\SyliusPlugin\Service\CollectRunner;
 use Fullmetrix\SyliusPlugin\Service\LocalTrackerRefresher;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -14,8 +15,10 @@ use Symfony\Component\Console\Output\OutputInterface;
 #[AsCommand(name: 'fullmetrix:tracker:refresh', description: 'Refresh the Fullmetrix tracking script served from the store.')]
 final class TrackerRefreshCommand extends Command
 {
-    public function __construct(private readonly LocalTrackerRefresher $refresher)
-    {
+    public function __construct(
+        private readonly LocalTrackerRefresher $refresher,
+        private readonly ?CollectRunner $collect = null,
+    ) {
         parent::__construct();
     }
 
@@ -37,6 +40,13 @@ final class TrackerRefreshCommand extends Command
 
         $result = $this->refresher->refresh(true === $input->getOption('force'));
         $output->writeln(trim($result['outcome'] . ' ' . ($result['path'] ?? '') . ' ' . ($result['error'] ?? '')), OutputInterface::VERBOSITY_VERBOSE);
+
+        if (null !== $this->collect) {
+            try {
+                $output->writeln('collect ' . $this->collect->run('cron', CollectRunner::CLI_BUDGET_MS), OutputInterface::VERBOSITY_VERBOSE);
+            } catch (\Throwable) {
+            }
+        }
 
         return Command::SUCCESS;
     }

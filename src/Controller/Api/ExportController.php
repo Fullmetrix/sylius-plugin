@@ -86,14 +86,7 @@ final class ExportController
 
         return new JsonResponse([
             'success' => true,
-            'counts' => [
-                'orders' => $this->paginator->countByEntity('orders'),
-                'customers' => $this->paginator->countByEntity('customers'),
-                'products' => $this->paginator->countByEntity('products'),
-                'categories' => $this->paginator->countByEntity('categories'),
-                'coupons' => $this->paginator->countByEntity('coupons'),
-                'refunds' => $this->paginator->countByEntity('refunds'),
-            ],
+            'counts' => $this->paginator->counts(),
         ]);
     }
 
@@ -110,15 +103,7 @@ final class ExportController
         $limit = (int) $request->query->get('limit', 200_000);
         $offset = (int) $request->query->get('offset', 0);
 
-        $items = $this->paginator->recentlyUpdated($type, $days, $hours, $limit, $offset);
-
-        return new JsonResponse([
-            'success' => true,
-            'type' => $type,
-            'from' => (new \DateTimeImmutable())->modify('-' . $days . ' days -' . $hours . ' hours')->format('Y-m-d H:i:s'),
-            'count' => \count($items),
-            'items' => $items,
-        ]);
+        return new JsonResponse($this->paginator->updatedPayload($type, $days, $hours, $limit, $offset));
     }
 
     /** @return array<int, array<string, mixed>> */

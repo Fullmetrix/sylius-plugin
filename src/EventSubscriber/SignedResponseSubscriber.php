@@ -7,6 +7,7 @@ namespace Fullmetrix\SyliusPlugin\EventSubscriber;
 use Fullmetrix\SyliusPlugin\FullmetrixPlugin;
 use Fullmetrix\SyliusPlugin\Security\HmacRequestVerifier;
 use Fullmetrix\SyliusPlugin\Security\Signature;
+use Fullmetrix\SyliusPlugin\Service\CollectContext;
 use Fullmetrix\SyliusPlugin\Service\ConfigStore;
 use Fullmetrix\SyliusPlugin\Service\HmacSigner;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -19,6 +20,7 @@ final class SignedResponseSubscriber implements EventSubscriberInterface
     public function __construct(
         private readonly ConfigStore $config,
         private readonly Signature $signature,
+        private readonly ?CollectContext $collect = null,
     ) {
     }
 
@@ -39,7 +41,16 @@ final class SignedResponseSubscriber implements EventSubscriberInterface
         $response->headers->set(HmacSigner::HEADER_PLUGIN_VERSION, FullmetrixPlugin::VERSION);
         $nonce = $request->attributes->get(HmacRequestVerifier::NONCE_ATTRIBUTE);
         $secret = $this->config->getConnectionSecret();
-        if (!\is_string($nonce) || null === $secret || $response instanceof StreamedResponse) {
+        if (!\is_string($nonce) || null === $secret) {
+            return;
+        }
+        if ($response->isSuccessful()) {
+            try {
+                $this->collect?->rememberSiteUrl($request);
+            } catch (\Throwable) {
+            }
+        }
+        if ($response instanceof StreamedResponse) {
             return;
         }
         $body = $response->getContent();

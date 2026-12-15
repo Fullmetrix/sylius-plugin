@@ -110,6 +110,33 @@ final class EntityPaginator
         return (int) $qb->getQuery()->getSingleScalarResult();
     }
 
+    /** @return array<string, int> */
+    public function counts(): array
+    {
+        return [
+            'orders' => $this->countByEntity('orders'),
+            'customers' => $this->countByEntity('customers'),
+            'products' => $this->countByEntity('products'),
+            'categories' => $this->countByEntity('categories'),
+            'coupons' => $this->countByEntity('coupons'),
+            'refunds' => $this->countByEntity('refunds'),
+        ];
+    }
+
+    /** @return array{success: true, type: string, from: string, count: int, items: array<int, array{id: int, last_updated: int}>} */
+    public function updatedPayload(string $type, int $days, int $hours, int $limit, int $offset): array
+    {
+        $items = $this->recentlyUpdated($type, $days, $hours, $limit, $offset);
+
+        return [
+            'success' => true,
+            'type' => $type,
+            'from' => (new \DateTimeImmutable())->modify('-' . $days . ' days -' . $hours . ' hours')->format('Y-m-d H:i:s'),
+            'count' => \count($items),
+            'items' => $items,
+        ];
+    }
+
     /**
      * @return array<int, array{id: int, last_updated: int}>
      */

@@ -13,6 +13,7 @@ final class ConnectionManager
         private readonly ApiClient $api,
         private readonly Logger $logger,
         private readonly ?LocalTrackerRefresher $localTracker = null,
+        private readonly ?CollectSchedule $collect = null,
     ) {
     }
 
@@ -57,6 +58,7 @@ final class ConnectionManager
             return ['success' => false, 'error' => 'storage_failed'];
         }
         $this->config->set(ConfigStore::KEY_SITE_URL, $siteUrl);
+        $this->collect?->wake(time());
 
         $this->logger->log(Logger::TYPE_REGISTERED, 'Connected to Fullmetrix', ['code' => $code]);
 
@@ -69,6 +71,7 @@ final class ConnectionManager
         $this->config->set(ConfigStore::KEY_REGISTERED, false);
         $this->config->set(ConfigStore::KEY_WEBHOOKS_ENABLED, false);
         $this->config->delete(ConfigStore::KEY_CONNECTION_SECRET);
+        $this->collect?->clear();
         try {
             $this->localTracker?->remove();
         } catch (\Throwable) {

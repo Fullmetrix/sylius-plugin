@@ -26,6 +26,11 @@ services:
             $channels: '@sylius.repository.channel'
             $legacyDirectory: '%fullmetrix.tracker_local_legacy_directory%'
 
+    Fullmetrix\SyliusPlugin\Service\CollectContext:
+        arguments:
+            $router: '@router'
+            $channels: '@sylius.repository.channel'
+
     Fullmetrix\SyliusPlugin\Command\:
         resource: '../../Command/*'
 

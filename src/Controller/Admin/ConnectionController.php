@@ -6,12 +6,14 @@ namespace Fullmetrix\SyliusPlugin\Controller\Admin;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Fullmetrix\SyliusPlugin\Entity\FullmetrixLog;
+use Fullmetrix\SyliusPlugin\Service\CollectContext;
 use Fullmetrix\SyliusPlugin\Service\ConfigStore;
 use Fullmetrix\SyliusPlugin\Service\ConnectionManager;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Twig\Environment;
 
 final class ConnectionController
@@ -22,6 +24,8 @@ final class ConnectionController
         private readonly EntityManagerInterface $em,
         private readonly Environment $twig,
         private readonly UrlGeneratorInterface $urls,
+        private readonly ?CollectContext $collect = null,
+        private readonly ?CsrfTokenManagerInterface $csrf = null,
     ) {
     }
 
@@ -45,13 +49,26 @@ final class ConnectionController
             $submittedCode = $code;
         }
 
+        $registered = $this->config->isRegistered();
+        $collectToken = null;
+        if ($registered) {
+            try {
+                $this->collect?->rememberSiteUrl($request);
+                $collectToken = $this->csrf?->getToken(CollectController::TOKEN_ID)->getValue();
+            } catch (\Throwable) {
+                $collectToken = null;
+            }
+        }
+
         $template = $this->twig->getLoader()->exists('@SyliusAdmin/shared/layout/base.html.twig')
             ? '@FullmetrixPlugin/admin/dashboard.v2.html.twig'
             : '@FullmetrixPlugin/admin/dashboard.html.twig';
 
         return new Response($this->twig->render($template, [
-            'registered' => $this->config->isRegistered(),
+            'registered' => $registered,
             'connection_code' => $this->config->getConnectionCode(),
+            'collect_url' => null === $collectToken ? null : $this->urls->generate('fullmetrix_admin_collect'),
+            'collect_token' => $collectToken,
             'error' => $error,
             'submitted_code' => $submittedCode,
             'last_sync' => $this->config->get(ConfigStore::KEY_LAST_SYNC),

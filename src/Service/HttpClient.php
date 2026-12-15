@@ -78,6 +78,32 @@ final class HttpClient
         ], $connect, $total);
     }
 
+    /**
+     * @param list<string> $headerLines
+     *
+     * @return array{status: int, body: string, error: ?string, unreachable: bool, headers: array<string, string>}
+     */
+    public function exchange(string $url, string $body, array $headerLines, int $connectTimeoutMs, int $totalTimeoutMs): array
+    {
+        $headers = [];
+        $total = max(1, $totalTimeoutMs);
+        $result = $this->execute($url, [
+            \CURLOPT_POST => true,
+            \CURLOPT_POSTFIELDS => $body,
+            \CURLOPT_HTTPHEADER => $headerLines,
+            \CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$headers): int {
+                $parts = explode(':', $line, 2);
+                if (2 === \count($parts)) {
+                    $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+                }
+
+                return \strlen($line);
+            },
+        ], min(max(1, $connectTimeoutMs), $total), $total);
+
+        return $result + ['headers' => $headers];
+    }
+
     /** @return array{0: int, 1: int} */
     private function timeouts(int $connect, int $total, bool $fireAndForget, ?int $maxTotalMs): array
     {

@@ -49,3 +49,8 @@ fullmetrix_admin_logs_clear:
     path: /admin/fullmetrix/logs/clear
     controller: Fullmetrix\SyliusPlugin\Controller\Admin\DashboardController::clearLogs
     methods: [POST]
+
+fullmetrix_admin_collect:
+    path: /admin/fullmetrix/collect
+    controller: Fullmetrix\SyliusPlugin\Controller\Admin\CollectController::run
+    methods: [POST]

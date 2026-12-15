@@ -1,5 +1,5 @@
 {
-  "version": "1.8.2",
+  "version": "1.9.0",
   "minimumRequired": "1.0.0",
-  "changelog": "Montants des commandes complétés : date de paiement (paiement terminé, gardée après un remboursement), remises portées par les unités (promotions de commande réparties), taxe des lignes sous total_tax, identifiant de livraison sous method_id, port et taxe du port comptés une seule fois par commande. Remboursements partiels lus dans sylius/refund-plugin quand il est installé (montant, lignes et port remboursés), sinon montant des paiements remboursés ; un nouvel avoir fait revenir la commande dans la synchro suivante. Aucun travail ajouté pendant la requête du client. Après la mise à jour, lancez bin/console cache:clear."
+  "changelog": "Collecte par la boutique pour les sites protégés par Cloudflare : quand Fullmetrix ne peut pas joindre la boutique, c'est la boutique qui demande ce qu'il faut envoyer et dépose les données par pages signées, avec les mêmes lignes que la synchro directe. Déclenchée par la commande bin/console fullmetrix:collect:run, par la commande cron existante fullmetrix:tracker:refresh, par la page Fullmetrix de l'admin tant qu'elle est ouverte, et après la réponse d'une visite (12 s au plus, seulement sous PHP-FPM ou LiteSpeed, une fois par 20 s). Rien n'est ajouté pendant la requête du client, aucune commande distante n'est acceptée en collecte. Une ligne cron par minute accélère l'import. Après la mise à jour, lancez bin/console cache:clear."
 }

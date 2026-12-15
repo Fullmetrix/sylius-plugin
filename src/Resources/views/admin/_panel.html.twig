@@ -132,3 +132,22 @@
         </div>
     {% endif %}
 </div>
+
+{% if registered and collect_url|default(null) and collect_token|default(null) %}
+    <script>
+        (function () {
+            var url = {{ collect_url|json_encode|raw }};
+            var token = {{ collect_token|json_encode|raw }};
+            function run(first) {
+                var body = new URLSearchParams();
+                body.append('_token', token);
+                body.append('first', first ? '1' : '0');
+                fetch(url, { method: 'POST', body: body, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                    .then(function (response) { return response.ok ? response.json() : { pending: false }; })
+                    .then(function (data) { if (data && data.pending === true) { window.setTimeout(function () { run(false); }, 20000); } })
+                    .catch(function () {});
+            }
+            run(true);
+        })();
+    </script>
+{% endif %}

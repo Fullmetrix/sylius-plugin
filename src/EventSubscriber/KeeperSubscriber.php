@@ -20,7 +20,7 @@ final class KeeperSubscriber implements EventSubscriberInterface
 
     public const LEGACY_COOKIE_NAME = 'fm_vid';
 
-    private const REQUEST_ATTRIBUTE = '_fullmetrix_keeper';
+    public const REQUEST_ATTRIBUTE = '_fullmetrix_keeper';
 
     private const UUID_V4 = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
 
