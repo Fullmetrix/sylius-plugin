@@ -33,13 +33,6 @@ final class EntitySerializer
         'emailVerificationToken', 'passwordRequestedAt', 'token',
     ];
 
-    /** Motifs bilingues, pour les champs ajoutes par un plugin ou un projet. */
-    private const SENSITIVE_FIELD_PATTERNS = [
-        'password', 'passwd', 'secret', 'token', 'apikey', 'apiKey',
-        'privatekey', 'salt', 'nonce', 'credential',
-        'jeton', 'motdepasse', 'clesecrete', 'cleprivee', 'empreinte', 'signature',
-    ];
-
     private const ORDER_MAPPED_FIELDS = [
         'id', 'number', 'state', 'checkoutState', 'paymentState', 'shippingState',
         'currencyCode', 'total', 'itemsTotal', 'createdAt', 'updatedAt', 'notes',
@@ -105,7 +98,7 @@ final class EntitySerializer
             'date_completed' => 'fulfilled' === $order->getShippingState() ? $this->iso($order->getUpdatedAt()) : null,
             'customer_id' => $order->getCustomer()?->getId(),
             'customer_email' => $this->orderEmail($order),
-            'customer_note' => $order->getNotes(),
+            'customer_note' => Privacy::maskNote($order->getNotes()),
             'payment_method' => $this->paymentMethod($order),
             'payment_method_title' => $this->paymentMethodTitle($order),
             'billing' => $this->address($order->getBillingAddress(), $this->orderEmail($order)),
@@ -210,7 +203,7 @@ final class EntitySerializer
             'manage_stock' => $tracked,
             'date_created' => $this->iso($product->getCreatedAt()),
             'date_modified' => $this->iso($product->getUpdatedAt()),
-            'meta_data' => $this->extraFieldsMeta($product, self::PRODUCT_MAPPED_FIELDS),
+            'meta_data' => $this->extraFieldsMeta($product, self::PRODUCT_MAPPED_FIELDS, '', Privacy::SCOPE_CATALOG),
         ], $pricing);
     }
 
@@ -318,7 +311,7 @@ final class EntitySerializer
             'position' => $taxon->getPosition(),
             'date_created' => $this->iso($taxon->getCreatedAt()),
             'date_updated' => $this->iso($taxon->getUpdatedAt()),
-            'meta_data' => $this->extraFieldsMeta($taxon, ['id', 'code', 'position', 'createdAt', 'updatedAt']),
+            'meta_data' => $this->extraFieldsMeta($taxon, ['id', 'code', 'position', 'createdAt', 'updatedAt'], '', Privacy::SCOPE_CATALOG),
         ];
     }
 
@@ -543,8 +536,8 @@ final class EntitySerializer
             'email' => $email,
             'first_name' => $address->getFirstName(),
             'last_name' => $address->getLastName(),
-            'company' => $address->getCompany(),
-            'address_1' => $address->getStreet(),
+            'company' => Privacy::maskNote($address->getCompany()),
+            'address_1' => Privacy::maskNote($address->getStreet()),
             'address_2' => null,
             'city' => $address->getCity(),
             'state' => $address->getProvinceName() ?: $address->getProvinceCode(),
@@ -575,8 +568,8 @@ final class EntitySerializer
                 'tax' => $this->money($item->getTaxTotal()),
                 'discount' => $this->money($this->itemDiscountTotal($item)),
                 'meta_data' => array_merge(
-                    $this->extraFieldsMeta($item, self::LINE_ITEM_MAPPED_FIELDS),
-                    $this->extraFieldsMeta($variant, ['id', 'code'], 'variant_'),
+                    $this->extraFieldsMeta($item, self::LINE_ITEM_MAPPED_FIELDS, '', Privacy::SCOPE_LINE),
+                    $this->extraFieldsMeta($variant, ['id', 'code'], 'variant_', Privacy::SCOPE_LINE),
                 ),
             ];
         }
@@ -740,7 +733,7 @@ final class EntitySerializer
      *
      * @return list<array{key: string, value: string}>
      */
-    private function extraFieldsMeta(?object $entity, array $mappedFields, string $prefix = ''): array
+    private function extraFieldsMeta(?object $entity, array $mappedFields, string $prefix = '', string $scope = Privacy::SCOPE_PERSON): array
     {
         if (null === $entity) {
             return [];
@@ -785,8 +778,7 @@ final class EntitySerializer
 
         foreach ($metadata->getFieldNames() as $field) {
             if (\in_array($field, $mappedFields, true) ||
-                \in_array($field, self::SENSITIVE_FIELDS, true) ||
-                self::isSensitiveField($field)) {
+                \in_array($field, self::SENSITIVE_FIELDS, true)) {
                 continue;
             }
 
@@ -797,6 +789,10 @@ final class EntitySerializer
             }
             $text = $this->stringifyFieldValue($value);
             if (null === $text || '' === $text || 1 !== preg_match('//u', $text)) {
+                continue;
+            }
+            $text = Privacy::filterValue($prefix, $field, $text, $scope);
+            if (null === $text) {
                 continue;
             }
             $key = mb_strcut($prefix . $field, 0, self::META_KEY_MAX_LENGTH, 'UTF-8');
@@ -827,18 +823,6 @@ final class EntitySerializer
         }
 
         return $pairs;
-    }
-
-    private static function isSensitiveField(string $field): bool
-    {
-        $lower = strtolower(str_replace('_', '', $field));
-        foreach (self::SENSITIVE_FIELD_PATTERNS as $pattern) {
-            if (str_contains($lower, strtolower($pattern))) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function stringifyFieldValue(mixed $value): ?string

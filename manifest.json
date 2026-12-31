@@ -1,5 +1,5 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "minimumRequired": "1.0.0",
-  "changelog": "Collecte par la boutique pour les sites protégés par Cloudflare : quand Fullmetrix ne peut pas joindre la boutique, c'est la boutique qui demande ce qu'il faut envoyer et dépose les données par pages signées, avec les mêmes lignes que la synchro directe. Déclenchée par la commande bin/console fullmetrix:collect:run, par la commande cron existante fullmetrix:tracker:refresh, par la page Fullmetrix de l'admin tant qu'elle est ouverte, et après la réponse d'une visite (12 s au plus, seulement sous PHP-FPM ou LiteSpeed, une fois par 20 s). Rien n'est ajouté pendant la requête du client, aucune commande distante n'est acceptée en collecte. Une ligne cron par minute accélère l'import. Après la mise à jour, lancez bin/console cache:clear."
+  "changelog": "Les données sensibles que d'autres plugins ou votre code rangent sur les commandes et les clients ne quittent plus la boutique : coordonnées bancaires, chiffres de carte, pièces d'identité, mots de passe, jetons d'accès, codes de carte cadeau et adresses IP enregistrées par ces plugins. Un IBAN ou un numéro de carte écrit dans une note est masqué. Les autres champs ne changent pas. Après la mise à jour, Fullmetrix relance un import complet. Après la mise à jour, lancez bin/console cache:clear."
 }

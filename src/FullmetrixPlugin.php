@@ -13,7 +13,7 @@ use Symfony\Component\HttpKernel\Bundle\Bundle;
 
 final class FullmetrixPlugin extends Bundle
 {
-    public const VERSION = '1.9.0';
+    public const VERSION = '1.9.1';
 
     private ?FullmetrixExtension $fullmetrixExtension = null;
 
